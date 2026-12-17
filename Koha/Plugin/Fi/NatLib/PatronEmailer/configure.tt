@@ -94,6 +94,7 @@ Last name: [% lastname %]
             <th>ID</th>
             <th>Report name</th>
             <th>Letter code</th>
+            <th>Calendars</th>
             <th>Scheduled on</th>
             <th>Delete</th>
             </tr>
@@ -104,6 +105,7 @@ Last name: [% lastname %]
             <td><label for="delete_[% scheduled_notices.$sr_key.id | html %]">[% scheduled_notices.$sr_key.id | html %]</label></td>
             <td>[% scheduled_notices.$sr_key.report_name %]</td>
             <td>[% scheduled_notices.$sr_key.letter_code %]</td>
+            <td>[% IF scheduled_notices.$sr_key.use_calendar %][% scheduled_notices.$sr_key.calendar_libraries_names | html %][% ELSE %]-[% END %]</td>
             <td>[% scheduled_notices.$sr_key.scheduled_on %]</td>
             <td><input type="checkbox" name="delete_[% scheduled_notices.$sr_key.id | html %]" id="delete_[% scheduled_notices.$sr_key.id | html %]" /></td>
             </tr>

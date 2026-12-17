@@ -1,4 +1,5 @@
 [% USE raw %]
+[% SET footerjs = 1 %]
 [% INCLUDE 'doc-head-open.inc' %]
  <title>Koha: Tools: Patron Emailer</title>
 [% INCLUDE 'doc-head-close.inc' %]
@@ -37,10 +38,24 @@
         </tbody>
     </table>
 [% END %]
-[% IF ( sent) %]
+[% IF ( calendar_closed_today ) %]
+    <div class="dialog alert">
+        <p>Today ([% today | html %]) is marked as closed in the calendar(s): [% calendar_names | html %].</p>
+        <p>These emails will not be sent today. If you want to send them anyway, go back and uncheck "Use calendar".</p>
+        [% IF schedule_notice %]
+            <p>You can still schedule this notice to be run daily, emails will be generated on open days.</p>
+        [% END %]
+    </div>
+[% END %]
+[% IF sent && sent.size %]
 <div class="main container-fluid" id="doc3">
     Here is a preview of your emails:
 </div>
+[% IF calendar_blocked %]
+    <div class="dialog alert">
+        [% calendar_blocked %] recipient(s) will not receive an email today ([% today | html %]): all of the selected calendars are closed for them.
+    </div>
+[% END %]
 <form method="post" enctype="multipart/form-data">
     [% IF koha_version >= '24.05'; INCLUDE 'csrf-token.inc'; END %]
     <input type="hidden" name="op" value="cud-pep_save"/>
@@ -49,52 +64,56 @@
     <input type="hidden" name="step3" value="step3"/>
     <input type="hidden" name="letter_code" value="[% letter_code | html %]"/>
     <input type="hidden" name="is_html" value="[% is_html | html %]"/>
+    <input type="hidden" name="opts" value="[% opts | html %]"/>
+    <input type="hidden" name="emails_json" value="[% emails_json | html %]"/>
 
-<table>
-    <thead>
-        <tr>
-        <th>Borrowernumber</th>
-        <th>Subject</th>
-        <th>Content</th>
-        <th>To</th>
-        <th>From</th>
-        </tr>
-    </thead>
-    <tbody>
-    [% FOREACH email IN sent %]
-        <tr>
-            <td>
-                [% email.borrowernumber | html %]
-                <input type="hidden" name="borrowernumber" value="[% email.borrowernumber | html %]" />
-                <input type="hidden" name="branchcode" value="[% email.branchcode | html %]" />
-                <input type="hidden" name="module" value="[% email.module | html %]" />
-                <input type="hidden" name="code" value="[% email.code | html %]" />
-                <input type="hidden" name="opts" value="[% opts | html %]" />
-                <input type="hidden" name="schedule_notice" value="[% schedule_notice | html %]" />
-            </td>
-            <td>[% email.subject | html %]<input type="hidden" name="subject" value="[% email.subject | html %]" /></td>
-            <td>
-                [% IF is_html %]
-                    [% email.content | $raw %]
-                [% ELSE %]
-                    <pre>[% email.content | $raw %]</pre>
-                [% END %]
-                <input type="hidden" name="content" value="[% email.content | html %]" />
-            </td>
-            <td>[% email.to_address | html %]<input type="hidden" name="to_address" value="[% email.to_address | html %]" /></td>
-            <td>[% email.from_address | html %]<input type="hidden" name="from_address" value="[% email.from_address | html %]" /></td>
-        </tr>
-    [% END %]
-    </tbody>
-</table>
+<div class="page-section">
+    <table id="patron_emailer_preview">
+        <thead>
+            <tr>
+                <th>Borrowernumber</th>
+                <th>Subject</th>
+                <th>Content</th>
+                <th>To</th>
+                <th>From</th>
+            </tr>
+        </thead>
+        <tbody>
+            [% FOREACH email IN sent %]
+                <tr>
+                    <td>[% email.borrowernumber | html %]</td>
+                    <td>[% email.subject | html %]</td>
+                    <td>
+                        [% IF is_html %]
+                            [% email.content | $raw %]
+                        [% ELSE %]
+                            <pre>[% email.content | $raw %]</pre>
+                        [% END %]
+                    </td>
+                    <td>[% email.to_address | html %]</td>
+                    <td>[% email.from_address | html %]</td>
+                </tr>
+            [% END %]
+        </tbody>
+    </table>
+</div>
   <label for="schedule_notice">Schedule this notice to be run daily:</label>
   <input id="schedule_notice" type="checkbox" name="schedule_notice"[% IF schedule_notice %] checked="checked"[% END %]>
+  <br />
+  <input type="hidden" name="use_calendar" value="[% use_calendar | html %]">
+  <label>Use calendar:</label> [% IF use_calendar %]Yes[% ELSE %]No[% END %] (set in the previous step)
   <br />
   <input type="submit" value="Send emails"/>
 </form>
 [% ELSIF ( schedule_notice && !no_borrowernumber ) %]
 <div class="main container-fluid" id="doc3">
-    No borrowernumbers were currently retrieved, but we can still schedule this report:
+    [% IF calendar_closed_today %]
+        No emails will be sent today, but you can still schedule this report:
+    [% ELSIF calendar_blocked %]
+        No emails will be sent today ([% today | html %]): all of the selected calendars are closed for every recipient. You can still schedule this report:
+    [% ELSE %]
+        No borrowernumbers were currently retrieved, but we can still schedule this report:
+    [% END %]
 </div>
 <form method="post" enctype="multipart/form-data">
     [% IF koha_version >= '24.05'; INCLUDE 'csrf-token.inc'; END %]
@@ -106,12 +125,27 @@
     <input type="hidden" name="is_html" value="[% is_html | html %]"/>
     <input type="hidden" name="opts" value="[% opts | html %]" />
   <input id="schedule_notice" type="hidden" name="schedule_notice" value="1">
+  <input type="hidden" name="use_calendar" value="[% use_calendar | html %]">
   <br />
   <input type="submit" value="Schedule report"/>
 </form>
 [% END %]
 [% IF ( no_borrowernumber ) %]
 <div class="dialog alert">You are missing the required column 'borrowernumber', please upload a new file</div>
+[% END %]
+
+[% MACRO jsinclude BLOCK %]
+    [% INCLUDE 'datatables.inc' %]
+    <script nonce="[% Koha.CSPNonce | $raw %]">
+        $(document).ready(function(){
+            $("#patron_emailer_preview").DataTable(
+                $.extend( true, {}, dataTablesDefaults, {
+                    "autoWidth": false,
+                    "order": []
+                } )
+            );
+        });
+    </script>
 [% END %]
 
 [% INCLUDE 'intranet-bottom.inc' %]

@@ -97,9 +97,24 @@
             <legend>Preferences</legend>
             <label for="add_unsubscribe_link">Add unsubscribe hash link at the end of the message:</label>
             <input id="add_unsubscribe_link" type="checkbox" name="add_unsubscribe_link">
-            <br />
+        </fieldset>
+
+        <fieldset id="scheduling">
+            <legend>Scheduling</legend>
             <label for="schedule_notice">Schedule this notice to be run daily:</label>
             <input id="schedule_notice" type="checkbox" name="schedule_notice">
+            <br />
+            <label for="use_calendar">Use calendar:</label>
+            <input id="use_calendar" type="checkbox" name="use_calendar">
+            <p class="hint">If set, emails will not be generated on days marked as closed in the calendar</p>
+            <br />
+            <label for="calendar_libraries">Calendars:</label>
+            <select id="calendar_libraries" name="calendar_libraries" multiple="multiple" size="6">
+                <option value="__PATRON__">Patron's home library</option>
+                <option value="__NOTICE__">Notice's library</option>
+                [% PROCESS options_for_libraries libraries => Branches.all() %]
+            </select>
+            <p class="hint">Emails will be generated only if at least one of the selected calendars is open on the day the emails are generated. Select "Patron's home library" to check each recipient's own library, or "Notice's library" to check the library the selected notice belongs to.</p>
             <br />
             <p>To delete a scheduled notice, please navigate to <a href="/cgi-bin/koha/plugins/run.pl?class=Koha%3A%3APlugin%3A%3AFi%3A%3ANatLib%3A%3APatronEmailer&method=configure#delete_scheduled" target="_blank">plugin configuration</a>.
         </fieldset>
@@ -107,7 +122,7 @@
         <input name="submitted" type="submit" value="Next..." />
     </form>
 [% MACRO jsinclude BLOCK %]
-    <script>
+    <script nonce="[% Koha.CSPNonce | $raw %]">
         $(document).ready(function(){
             $("#branchcode option").each(function(){
                  let branch_count = $("option[data-branch='"+$(this).val()+"']").length;
@@ -144,6 +159,10 @@
                 if( $("#letter").val() == "" && !$("#use_built_in").prop('checked') ){
                     e.preventDefault();
                     alert("You must select a letter");
+                }
+                if( $("#use_calendar").prop('checked') && !$("#calendar_libraries").val() ){
+                    e.preventDefault();
+                    alert("You must select at least one calendar or uncheck 'Use calendar'");
                 }
             });
         });

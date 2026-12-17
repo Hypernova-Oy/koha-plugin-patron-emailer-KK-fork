@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Minimal Koha configuration stub used by the plugin's unit tests so that
+     Koha modules can be loaded without a configured Koha installation.
+     No database is needed: all database access is mocked in the tests. -->
+<yazgfs>
+ <config>
+  <database>unit_test_stub</database>
+  <hostname>localhost</hostname>
+  <port>3306</port>
+  <user>stub</user>
+  <pass>stub</pass>
+  <dbsystem>mysql</dbsystem>
+  <enable_plugins>0</enable_plugins>
+ </config>
+</yazgfs>
