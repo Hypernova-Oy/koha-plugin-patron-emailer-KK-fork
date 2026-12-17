@@ -39,6 +39,32 @@ For example, an email containing the following content would be sent to Aaron Sp
     Please pay these at The Spelling Schoool
 
 # Details
+
+## Running the tests
+The unit tests are hermetic: they do not need a database or a running Koha
+installation. Koha source code is only needed to load the modules from; if
+KOHA_CONF is not set, a minimal stub configuration from t/ is used
+automatically.
+
+    prove -v t/
+
+If the Koha source tree is not in PERL5LIB, point KOHA_PATH at it:
+
+    KOHA_PATH=/path/to/koha prove -v t/
+
+In koha-testing-docker (CI) the paths are detected automatically.
+t/05-templates.t renders the templates through C4::Templates and therefore
+requires a real KOHA_CONF; it skips itself automatically when none is
+available.
+
+## Deployment
+Koha loads the plugin from the unpacked copy under the plugins directory
+(`custom-plugins/Koha/Plugin/...`), not from this git repository. After making
+changes here, rebuild the .kpz with `local_build.sh` and upload it in
+Koha (Administration -> Manage plugins -> Upload), or copy the changed files
+from `Koha/` into the unpacked copy. Otherwise the running plugin keeps using
+the previously uploaded version.
+
 To send the emails:
 * Run the desired report
 * Save the results as CSV
@@ -62,4 +88,9 @@ To do it:
 2. Navigate to Tools->[KK-fork] Patron Emailer
 3. Enter report id
 4. Choose a notice
-5. Check "Schedule this report to be run daily"
+5. Check "Schedule this notice to be run daily"
+6. Optionally check "Use calendar" and select the calendars to check.
+   Emails will not be generated on days when all of the selected calendars are closed,
+   neither when running the tool manually nor in the nightly cron.
+   "Patron's home library" checks each recipient's own library calendar,
+   "Notice's library" checks the calendar of the library the selected notice belongs to.

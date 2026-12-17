@@ -9,7 +9,10 @@ use base qw(Koha::Plugins::Base);
 use C4::Context;
 use C4::Languages;
 use C4::Reports::Guided qw( execute_query );
+use Koha::Caches;
 use Koha::Database;
+use Koha::Libraries;
+use Koha::Library::Calendar;
 use Koha::Notice::Templates;
 use Koha::Patrons;
 use Koha::Reports;
@@ -217,6 +220,53 @@ sub tool_step2 {
 
     my $add_unsubscribe_link = $cgi->param("add_unsubscribe_link");
 
+    my $notice_id          = $notice ? $notice->id : undef;
+    my $report_id          = $cgi->param("report_id");
+    my $schedule_notice    = $cgi->param("schedule_notice") ? 1 : 0;
+    my $use_built_in       = $cgi->param('use_built_in')    ? 1 : 0;
+    my $use_calendar       = $cgi->param('use_calendar')    ? 1 : 0;
+    my @calendar_libraries = $cgi->multi_param('calendar_libraries');
+    my $opts               = {
+        add_unsubscribe_link => $add_unsubscribe_link,
+        notice_id            => $notice_id,
+        report_id            => $report_id,
+        use_built_in         => $use_built_in,
+        use_calendar         => $use_calendar,
+        calendar_libraries   => \@calendar_libraries,
+    };
+    $opts = encode_json($opts);
+
+    # Calendar check: emails are not generated on days when the selected calendars are all closed
+    my $today      = dt_from_string();
+    my %calendars;    # branchcode => Koha::Library::Calendar, to avoid reinstantiating per patron
+    my @run_calendar_branchcodes =
+        $use_calendar
+        ? $self->_resolve_calendar_branchcodes( \@calendar_libraries, $notice )
+        : ();
+    my $check_patron_calendar = $use_calendar && any { $_ eq '__PATRON__' } @calendar_libraries;
+    my $calendar_closed_today =
+        $use_calendar
+        && !$check_patron_calendar
+        && $self->_all_calendars_closed( \@run_calendar_branchcodes, \%calendars, $today );
+    my $calendar_blocked = 0;
+
+    if ($calendar_closed_today) {
+        $template->param(
+            calendar_closed_today => 1,
+            calendar_names        => $self->_calendar_names( \@run_calendar_branchcodes ),
+            today                 => $today->strftime("%A, %d %B %Y"),
+            letter_code           => 'PEP_' . $letter_code,
+            is_html               => $is_html,
+            opts                  => $opts,
+            schedule_notice       => $schedule_notice,
+            use_calendar          => $use_calendar,
+        );
+
+        print $cgi->header("text/html;charset=UTF-8");
+        print $template->output();
+        return;
+    }
+
     my $filename = $cgi->param("patrons");
     if( $filename ){
         my ( $name, $path, $extension ) = fileparse( $filename, '.csv' );
@@ -251,7 +301,11 @@ sub tool_step2 {
         while ( my $hr = $csv->getline_hr($fh_in) ) {
             my $email = $self->generate_email( $hr, $body_template, $subject, $is_html, $notice, $add_unsubscribe_link );
             if( $email ){
-                push @to_send, $email;
+                if ( $check_patron_calendar && $self->_all_calendars_closed( [ @run_calendar_branchcodes, $email->{patron_branchcode} ], \%calendars, $today ) ) {
+                    $calendar_blocked++;
+                } else {
+                    push @to_send, $email;
+                }
             } else {
                 push @not_found, $hr->{borrowernumber};
             }
@@ -279,24 +333,27 @@ sub tool_step2 {
             }
             my $email = $self->generate_email( $row, $body_template, $subject, $is_html, $notice, $add_unsubscribe_link );
             if( $email ){
-                push @to_send, $email;
+                if ( $check_patron_calendar && $self->_all_calendars_closed( [ @run_calendar_branchcodes, $email->{patron_branchcode} ], \%calendars, $today ) ) {
+                    $calendar_blocked++;
+                } else {
+                    push @to_send, $email;
+                }
             } else {
                 push @not_found, $row->{borrowernumber};
             }
         }
     }
 
-    my $notice_id       = $notice ? $notice->id : undef;
-    my $report_id       = $cgi->param("report_id");
-    my $schedule_notice = $cgi->param("schedule_notice") ? 1 : 0;
-    my $use_built_in    = $cgi->param('use_built_in')    ? 1 : 0;
-    my $opts            = {
-        add_unsubscribe_link => $add_unsubscribe_link,
-        notice_id            => $notice_id,
-        report_id            => $report_id,
-        use_built_in         => $use_built_in,
-    };
-    $opts = encode_json($opts);
+    my @emails_for_queue = map {
+        {   borrowernumber => $_->{borrowernumber},
+            subject        => $_->{subject},
+            content        => $_->{content},
+            to_address     => $_->{to_address},
+            from_address   => $_->{from_address},
+            module         => $_->{module},
+            code           => $_->{code},
+        }
+    } @to_send;
 
     $template->param(
         not_found => \@not_found,
@@ -304,7 +361,11 @@ sub tool_step2 {
         is_html   => $is_html,
         letter_code => 'PEP_' . $letter_code,
         opts            => $opts,
+        emails_json     => encode_json( \@emails_for_queue ),
         schedule_notice => $schedule_notice,
+        use_calendar    => $use_calendar,
+        calendar_blocked => $calendar_blocked,
+        today            => $today->strftime("%A, %d %B %Y"),
     );
 
     print $cgi->header("text/html;charset=UTF-8");
@@ -320,10 +381,10 @@ sub schedule_notice {
     return if !$opts->{notice_id} && !$opts->{use_built_in};
 
     my $scheduled_notices_json = $self->retrieve_data('scheduled_notices');
-    $scheduled_notices_json ||= '{}';
-    my $scheduled_notices = decode_json($scheduled_notices_json);
+    my $scheduled_notices      = $self->_safe_decode_json( $scheduled_notices_json, {} );
 
-    my $notice_id = $opts->{notice_id} ? $opts->{notice_id} : 'BUILT_IN';
+    $opts->{notice_id} = $opts->{notice_id} ? $opts->{notice_id} : 'BUILT_IN';
+    my $notice_id = $opts->{notice_id};
     my $key       = 'report_id_' . $opts->{report_id} . '_notice_id_' . $notice_id;
     $scheduled_notices->{$key} = $opts;
     $opts->{scheduled_on} = dt_from_string;
@@ -341,17 +402,19 @@ sub cronjob_nightly {
     my $scheduled_notices_json = $self->retrieve_data('scheduled_notices');
     return 1 unless $scheduled_notices_json;
 
-    my $scheduled_notices = decode_json($scheduled_notices_json);
+    my $scheduled_notices = $self->_safe_decode_json( $scheduled_notices_json, {} );
 
     my $schema = Koha::Database->new()->schema();
 
     my $message_queue_rs = $schema->resultset('MessageQueue');
+    my $today            = dt_from_string();
+    my %calendars;    # branchcode => Koha::Library::Calendar, to avoid reinstantiating per patron
     foreach my $key ( keys %$scheduled_notices ) {
         my $scheduled_notice     = $scheduled_notices->{$key};
         my $notice_id            = $scheduled_notice->{notice_id};
         my $add_unsubscribe_link = $scheduled_notice->{add_unsubscribe_link} || 0;
         my ( $notice, $body_template, $subject, $letter_code, $is_html );
-        if ( "$notice_id" eq 'BUILT_IN' ) {
+        if ( $scheduled_notice->{use_built_in} || "$notice_id" eq 'BUILT_IN' ) {
             $body_template = $self->retrieve_data('body');
             $subject       = $self->retrieve_data('subject');
             $is_html       = $self->retrieve_data('is_html');
@@ -368,6 +431,23 @@ sub cronjob_nightly {
         my $sql       = $report->savedsql;
         my ( $sth, $errors );
 
+        # Calendar check: skip emails when the selected calendars are all closed today
+        my $use_calendar = $scheduled_notice->{use_calendar} ? 1 : 0;
+        my $calendar_selection =
+            ref( $scheduled_notice->{calendar_libraries} ) eq 'ARRAY' ? $scheduled_notice->{calendar_libraries} : [];
+        my @run_calendar_branchcodes =
+            $use_calendar
+            ? $self->_resolve_calendar_branchcodes( $calendar_selection, $notice )
+            : ();
+        my $check_patron_calendar = $use_calendar && any { defined $_ && $_ eq '__PATRON__' } @$calendar_selection;
+
+        if ( $use_calendar && !$check_patron_calendar ) {
+
+            # No per-patron calendars selected, the whole scheduled notice can be skipped here
+            next
+                if $self->_all_calendars_closed( \@run_calendar_branchcodes, \%calendars, $today );
+        }
+
         if ( C4::Context->preference('Version') ge '21.060000' ) {
             ( $sth, $errors ) =
                 execute_query( { sql => $sql } );   #don't pass offset or limit, hardcoded limit of 999,999 will be used
@@ -382,6 +462,13 @@ sub cronjob_nightly {
                 last;
             }
             my $email = $self->generate_email( $row, $body_template, $subject, $is_html, $notice, $add_unsubscribe_link );
+            next unless $email;
+
+            if ($check_patron_calendar) {
+                my @calendar_branchcodes = ( @run_calendar_branchcodes, $email->{patron_branchcode} );
+                next if $self->_all_calendars_closed( \@calendar_branchcodes, \%calendars, $today );
+            }
+
             $message_queue_rs->create(
                 {
                     borrowernumber => $email->{borrowernumber},
@@ -398,6 +485,78 @@ sub cronjob_nightly {
             );
         }
     }
+}
+
+sub _resolve_calendar_branchcodes {
+    my ( $self, $selection, $notice ) = @_;
+
+    return () unless $selection && ref($selection) eq 'ARRAY';
+
+    my @branchcodes;
+    foreach my $source ( @$selection ) {
+        if ( $source eq '__NOTICE__' ) {
+            push @branchcodes, $notice->branchcode if $notice && $notice->branchcode;
+        } elsif ( $source ne '__PATRON__' && $source =~ /\S/ ) {
+            push @branchcodes, $source;
+        }
+    }
+    return @branchcodes;
+}
+
+sub _all_calendars_closed {
+    my ( $self, $branchcodes, $calendars, $today ) = @_;
+
+    my @branchcodes = grep { defined $_ && $_ =~ /\S/ } @$branchcodes;
+    return 0 unless @branchcodes;    # No calendars to check, allow emails to be generated
+
+    foreach my $branchcode ( @branchcodes ) {
+        my $calendar = $calendars->{$branchcode};
+        unless ($calendar) {
+
+            # Deleting a closure does not flush the _holidays cache, so make
+            # sure we are not acting on stale data before instantiating
+            Koha::Caches->get_instance()->clear_from_cache( $branchcode . '_holidays' );
+            $calendar = $calendars->{$branchcode} = Koha::Library::Calendar->new( branchcode => $branchcode );
+        }
+        return 0 unless $calendar->is_holiday($today);
+    }
+
+    # All the selected calendars are closed today
+    return 1;
+}
+
+sub _safe_decode_json {
+    my ( $self, $json, $fallback ) = @_;
+
+    $fallback //= {};
+    return $fallback unless defined $json && length $json;
+
+    my $data = eval { decode_json($json) };
+    if ( $@ || !defined $data || ref($data) ne ref($fallback) ) {
+        my $why = $@ ? "parse error" : defined $data ? "expected " . ref($fallback) . ", got " . ( ref($data) || 'scalar' ) : 'undef';
+        warn "PatronEmailer: could not parse JSON ($why)";
+        return $fallback;
+    }
+    return $data;
+}
+
+sub _calendar_names {
+    my ( $self, $sources ) = @_;
+
+    return '' unless $sources && ref($sources) eq 'ARRAY';
+
+    my @names;
+    foreach my $source ( @$sources ) {
+        if ( $source eq '__PATRON__' ) {
+            push @names, "Patron's home library";
+        } elsif ( $source eq '__NOTICE__' ) {
+            push @names, "Notice's library";
+        } else {
+            my $library = Koha::Libraries->find($source);
+            push @names, $library ? $library->branchname : $source;
+        }
+    }
+    return join( ', ', @names );
 }
 
 sub generate_email {
@@ -515,6 +674,7 @@ sub generate_email {
             branchcode => $branchcode,
             module => $module,
             code => $code,
+            patron_branchcode => $borrower->branchcode,
          };
     return $prepped_email;
 }
@@ -526,47 +686,52 @@ sub tool_step3 {
     my $template = $self->get_template( { file => 'tool-step3.tt' } );
     $template->param( koha_version => C4::Context->preference('Version') );
 
-    my @borrowernumber = $cgi->multi_param('borrowernumber');
-    my @branchcode = $cgi->multi_param('branchcode');
-    my @module = $cgi->multi_param('module');
-    my @code = $cgi->multi_param('code');
-    my @subject= $cgi->multi_param('subject');
-    my @content = $cgi->multi_param('content');
-    my @to_address = $cgi->multi_param('to_address');
-    my @from_address = $cgi->multi_param('from_address');
     my $schema           = Koha::Database->new()->schema();
     my $message_queue_rs = $schema->resultset('MessageQueue');
     my $letter_code = $cgi->param('letter_code');
-    my $notice_id = $cgi->param('notice_id');
     my $is_html = $cgi->param('is_html');
-    for( my $i = 0; $i < @borrowernumber; $i++ ){
-        my $key = "unsub-$borrowernumber[$i]-$module[$i],$code[$i]";
-        my $key_all =  "unsub-$borrowernumber[$i]-__ALL__";
+
+    # The emails to queue are passed as a JSON payload (see tool-step2.tt),
+    # so they survive DataTables pagination on the preview page.
+    my $emails_json = $cgi->param('emails_json');
+    $emails_json = '[]' unless defined $emails_json && length $emails_json;
+    my $emails = eval { decode_json($emails_json) };
+    if ( $@ || ref($emails) ne 'ARRAY' ) {
+        warn "PatronEmailer: could not parse emails_json ($@)";
+        $emails = [];
+    }
+
+    foreach my $email ( grep { ref($_) eq 'HASH' } @$emails ) {
+        my $key          = "unsub-$email->{borrowernumber}-$email->{module},$email->{code}";
+        my $key_all      = "unsub-$email->{borrowernumber}-__ALL__";
         my $unsubscribed = $self->retrieve_data($key) || $self->retrieve_data($key_all);
-        my $status = $unsubscribed ? 'deleted' : 'pending';
+        my $status       = $unsubscribed ? 'deleted' : 'pending';
 
-        $message_queue_rs->create({
-            borrowernumber => $borrowernumber[$i],
-            subject => $subject[$i],
-            content => $is_html ? _wrap_html( $content[$i], $subject[$i] ) : $content[$i],
-            (
-                $is_html ? ( content_type => 'text/html; charset="UTF-8"' ) : ()
-            ),
-            message_transport_type => $to_address[$i] ne "" ? 'email' : 'print',
-            status => $status,
-            to_address => $to_address[$i],
-            from_address => $from_address[$i],
-            letter_code => $letter_code || 'PEP',
-            time_queued => dt_from_string,
-        });
-
+        $message_queue_rs->create(
+            {
+                borrowernumber => $email->{borrowernumber},
+                subject        => $email->{subject},
+                content        => $is_html ? _wrap_html( $email->{content}, $email->{subject} ) : $email->{content},
+                (
+                    $is_html ? ( content_type => 'text/html; charset="UTF-8"' ) : ()
+                ),
+                message_transport_type =>
+                    ( defined $email->{to_address} && $email->{to_address} ne '' ) ? 'email' : 'print',
+                status       => $status,
+                to_address   => $email->{to_address},
+                from_address => $email->{from_address},
+                letter_code  => $letter_code || 'PEP',
+                time_queued  => dt_from_string,
+            }
+        );
     }
     $template->param( sent => 1 );
 
-    my $opts_param      = $cgi->param("opts");
-    my $opts            = decode_json($opts_param);
+    my $opts_param = $cgi->param("opts");
+    my $opts       = $self->_safe_decode_json( $opts_param, {} );
     my $schedule_notice = $cgi->param("schedule_notice") ? 1 : 0;
     if ( $schedule_notice && $opts->{report_id} && ( $opts->{notice_id} || $opts->{use_built_in} ) ) {
+        $opts->{use_calendar} = $cgi->param('use_calendar') ? 1 : 0;
         $self->schedule_notice($opts);
         $template->param( scheduled => 1 );
     }
@@ -598,8 +763,7 @@ sub configure {
         $template->param( delimiter => $delimiter, );
 
         my $scheduled_notices_json = $self->retrieve_data('scheduled_notices');
-        $scheduled_notices_json ||= '{}';
-        my $scheduled_notices = decode_json($scheduled_notices_json);
+        my $scheduled_notices      = $self->_safe_decode_json( $scheduled_notices_json, {} );
         foreach my $key ( keys %$scheduled_notices ) {
             $scheduled_notices->{$key}->{id} = $key;
             $scheduled_notices->{$key}->{id} =~ /report_id_(\d+)_notice_id_([0-9A-Z_]+)/;
@@ -617,6 +781,10 @@ sub configure {
             }
             $scheduled_notices->{$key}->{report_name} = $report_name;
             $scheduled_notices->{$key}->{letter_code} = $letter_code;
+
+            $scheduled_notices->{$key}->{use_calendar}             = $scheduled_notices->{$key}->{use_calendar} ? 1 : 0;
+            $scheduled_notices->{$key}->{calendar_libraries_names} =
+                $self->_calendar_names( $scheduled_notices->{$key}->{calendar_libraries} );
         }
         $template->param( scheduled_notices => $scheduled_notices );
         $template->param( salt              => $self->retrieve_data('salt') );
@@ -626,8 +794,7 @@ sub configure {
     }
     else {
         my $scheduled_notices_json = $self->retrieve_data('scheduled_notices');
-        $scheduled_notices_json ||= '{}';
-        my $scheduled_notices = decode_json($scheduled_notices_json);
+        my $scheduled_notices      = $self->_safe_decode_json( $scheduled_notices_json, {} );
 
         foreach my $param_key ( keys %{ $cgi->Vars } ) {
             if ( $param_key =~ /^delete_report_id_(\d+)_notice_id_([0-9A-Z_]+)$/ && $cgi->param($param_key) ) {

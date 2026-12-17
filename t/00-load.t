@@ -18,20 +18,22 @@
 use Modern::Perl;
 
 use Test::More;
-use File::Spec;
 use File::Find;
+use FindBin;
+# Minimal config stub so Koha modules load without a configured installation.
+BEGIN { $ENV{KOHA_CONF} = "$FindBin::Bin/koha-conf.xml" unless $ENV{KOHA_CONF} && -e $ENV{KOHA_CONF}; }
 
-=head1 DESCRIPTION
+# The plugin root (this repository), so Koha::Plugin::... modules can be loaded
+my $lib = "$FindBin::Bin/..";
 
-=cut
+# Koha core location: environment variable, or known CI / dev locations
+my @koha_paths = grep { $_ && -e "$_/C4/Context.pm" }
+    ( $ENV{KOHA_PATH}, '/kohadevbox/koha', '/home/koha/Koha' );
+plan skip_all => 'No Koha core installation found (set KOHA_PATH)' unless @koha_paths;
 
-my $lib = '/var/lib/koha/kohadev/plugins'; # Could be changed to $Bin/..
+unshift( @INC, $lib, $koha_paths[0], "$koha_paths[0]/misc/translator/", "$koha_paths[0]/t/lib/" );
 
-unshift( @INC, $lib );
-unshift( @INC, '/kohadevbox/koha/' );
-unshift( @INC, '/kohadevbox/koha/misc/translator/' );
-unshift( @INC, '/kohadevbox/koha/t/lib/' );
-
+my @modules;
 find(
     {
         bydepth  => 1,
@@ -41,11 +43,15 @@ find(
             return unless $m =~ s/[.]pm$//;
             $m =~ s{^.*/Koha/}{Koha/};
             $m =~ s{/}{::}g;
-            use_ok($m) || BAIL_OUT("***** PROBLEMS LOADING FILE '$m'");
+            push @modules, $m;
         },
     },
-    $lib
+    "$lib/Koha"
 );
 
-done_testing();
+plan skip_all => 'No plugin modules found' unless @modules;
 
+plan tests => scalar @modules;
+use_ok($_) || BAIL_OUT("***** PROBLEMS LOADING FILE '$_'") for @modules;
+
+1;
