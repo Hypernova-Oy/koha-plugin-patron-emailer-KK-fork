@@ -89,6 +89,8 @@ To do it:
 3. Enter report id
 4. Choose a notice
 5. Check "Schedule this notice to be run daily"
+   Existing schedules can be edited or removed later from the plugin
+   configuration page with the Edit link.
 6. Optionally check "Use calendar" and select the calendars to check.
    Emails will not be generated on days when all of the selected calendars are closed,
    neither when running the tool manually nor in the nightly cron.

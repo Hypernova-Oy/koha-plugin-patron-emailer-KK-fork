@@ -66,6 +66,7 @@
     <input type="hidden" name="is_html" value="[% is_html | html %]"/>
     <input type="hidden" name="opts" value="[% opts | html %]"/>
     <input type="hidden" name="emails_json" value="[% emails_json | html %]"/>
+    <input type="hidden" name="edit_key" value="[% edit_key | html %]"/>
 
 <div class="page-section">
     <table id="patron_emailer_preview">
@@ -101,6 +102,7 @@
   <input id="schedule_notice" type="checkbox" name="schedule_notice"[% IF schedule_notice %] checked="checked"[% END %]>
   <br />
   <input type="hidden" name="use_calendar" value="[% use_calendar | html %]">
+  <input type="hidden" name="edit_key" value="[% edit_key | html %]">
   <label>Use calendar:</label> [% IF use_calendar %]Yes[% ELSE %]No[% END %] (set in the previous step)
   <br />
   <input type="submit" value="Send emails"/>
@@ -126,6 +128,7 @@
     <input type="hidden" name="opts" value="[% opts | html %]" />
   <input id="schedule_notice" type="hidden" name="schedule_notice" value="1">
   <input type="hidden" name="use_calendar" value="[% use_calendar | html %]">
+  <input type="hidden" name="edit_key" value="[% edit_key | html %]">
   <br />
   <input type="submit" value="Schedule report"/>
 </form>

@@ -95,6 +95,7 @@ Last name: [% lastname %]
             <th>Report name</th>
             <th>Letter code</th>
             <th>Calendars</th>
+            <th>Edit</th>
             <th>Scheduled on</th>
             <th>Delete</th>
             </tr>
@@ -106,6 +107,7 @@ Last name: [% lastname %]
             <td>[% scheduled_notices.$sr_key.report_name %]</td>
             <td>[% scheduled_notices.$sr_key.letter_code %]</td>
             <td>[% IF scheduled_notices.$sr_key.use_calendar %][% scheduled_notices.$sr_key.calendar_libraries_names | html %][% ELSE %]-[% END %]</td>
+            <td><a href="/cgi-bin/koha/plugins/run.pl?class=Koha%3A%3APlugin%3A%3AFi%3A%3ANatLib%3A%3APatronEmailer&method=tool&edit_key=[% sr_key | url %]">Edit</a></td>
             <td>[% scheduled_notices.$sr_key.scheduled_on %]</td>
             <td><input type="checkbox" name="delete_[% scheduled_notices.$sr_key.id | html %]" id="delete_[% scheduled_notices.$sr_key.id | html %]" /></td>
             </tr>

@@ -27,11 +27,16 @@
 
 <div class="main container-fluid" id="doc3">
 
+    [% IF edit_key %]
+        <div class="dialog message">You are editing an existing schedule. Submitting this form will replace it with the settings below. Unchecking "Schedule this notice to be run daily" will remove the schedule.</div>
+    [% END %]
+
     <form id="emailer_settings" method="post" enctype="multipart/form-data">
         [% IF koha_version >= '24.05'; INCLUDE 'csrf-token.inc'; END %]
         <input type="hidden" name="op" value="cud-pep_next"/>
         <input type="hidden" name="class" value="[% CLASS | html %]"/>
         <input type="hidden" name="method" value="[% METHOD | html %]"/>
+        <input type="hidden" name="edit_key" value="[% edit_key | html %]"/>
 
         <fieldset id="data">
              <legend>Patrons to email</legend>
@@ -41,7 +46,7 @@
              OR
              </br>
              <p><label for="report_id">Enter a report id:</label>
-             <input type="number" name="report_id" />
+             <input type="number" name="report_id" value="[% edit_report_id | html %]" />
              </p>
              <p><strong>NOTE:</strong>Your file or report must provide a 'borrowernumber' column to be used to find relevant Koha accounts</p>
 
@@ -51,7 +56,7 @@
             <legend>Select a notice</legend>
             [% IF (subject) %]
                 <p><label for="use_built_in">Use notice configured in plugin</label>
-                <input id="use_built_in" type="checkbox" name="use_built_in">( [% subject | html %] )</p>
+                <input id="use_built_in" type="checkbox" name="use_built_in"[% IF edit_use_built_in %] checked="checked"[% END %]>( [% subject | html %] )</p>
                 </br>
                 OR
                 </br>
@@ -86,7 +91,7 @@
             <select id="letter" name="letter">
                 <option value="">Please choose a letter</option>
                 [% FOREACH letter IN letters %]
-                    <option data-branch="[% letter.branchcode | html %]" data-module="[% letter.module | html %]" value="[% letter.id | html %]">[% letter.name | html %] ( [% Branches.GetName(letter.branchcode) || "All" | html %] | [% letter.module | html %] | [% letter.message_transport_type | html %] ) ([% letter.code %]) </option>
+                    <option data-branch="[% letter.branchcode | html %]" data-module="[% letter.module | html %]" value="[% letter.id | html %]"[% IF letter.id == edit_notice_id %] selected="selected"[% END %]>[% letter.name | html %] ( [% Branches.GetName(letter.branchcode) || "All" | html %] | [% letter.module | html %] | [% letter.message_transport_type | html %] ) ([% letter.code %]) </option>
                 [% END %]
             </select>
             </p> 
@@ -96,23 +101,23 @@
         <fieldset id="preferences">
             <legend>Preferences</legend>
             <label for="add_unsubscribe_link">Add unsubscribe hash link at the end of the message:</label>
-            <input id="add_unsubscribe_link" type="checkbox" name="add_unsubscribe_link">
+            <input id="add_unsubscribe_link" type="checkbox" name="add_unsubscribe_link"[% IF edit_add_unsubscribe_link %] checked="checked"[% END %]>
         </fieldset>
 
         <fieldset id="scheduling">
             <legend>Scheduling</legend>
             <label for="schedule_notice">Schedule this notice to be run daily:</label>
-            <input id="schedule_notice" type="checkbox" name="schedule_notice">
+            <input id="schedule_notice" type="checkbox" name="schedule_notice"[% IF edit_key %] checked="checked"[% END %]>
             <br />
             <label for="use_calendar">Use calendar:</label>
-            <input id="use_calendar" type="checkbox" name="use_calendar">
+            <input id="use_calendar" type="checkbox" name="use_calendar"[% IF edit_use_calendar %] checked="checked"[% END %]>
             <p class="hint">If set, emails will not be generated on days marked as closed in the calendar</p>
             <br />
             <label for="calendar_libraries">Calendars:</label>
             <select id="calendar_libraries" name="calendar_libraries" multiple="multiple" size="6">
-                <option value="__PATRON__">Patron's home library</option>
-                <option value="__NOTICE__">Notice's library</option>
-                [% PROCESS options_for_libraries libraries => Branches.all() %]
+                [% FOREACH option IN calendar_options %]
+                    <option value="[% option.value | html %]"[% IF option.selected %] selected="selected"[% END %]>[% option.label | html %]</option>
+                [% END %]
             </select>
             <p class="hint">Emails will be generated only if at least one of the selected calendars is open on the day the emails are generated. Select "Patron's home library" to check each recipient's own library, or "Notice's library" to check the library the selected notice belongs to.</p>
             <br />

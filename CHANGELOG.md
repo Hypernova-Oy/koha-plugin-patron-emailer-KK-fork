@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- Scheduled notices can be edited from the plugin configuration page: the new Edit link opens the tool with the schedule prefilled; submitting replaces the schedule, and unchecking scheduling removes it.
+
 ## [0.0.2] - 2026-12-17
 ### Added
 - Scheduled notices can now respect Koha's library calendars. When scheduling a notice, check "Use calendar" and select the calendars to check: emails are not generated on days when all of the selected calendars are closed, neither when running the tool manually nor in the nightly cron. The calendars can be specific libraries, each recipient's home library, or the library of the selected notice.

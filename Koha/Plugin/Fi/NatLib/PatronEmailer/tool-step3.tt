@@ -27,6 +27,10 @@
 <div class="main container-fluid" id="doc3">
     <p>Your emails have been scheduled for delivery!</p>
     [% IF ( scheduled ) %]<p>This email has been scheduled to be run daily.</p>[% END %]
+    [% IF ( schedule_removed ) %]<p>The previously scheduled run has been removed.</p>[% END %]
+    [% IF ( scheduled || schedule_removed ) %]
+        <p><a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | url %]&method=configure#delete_scheduled">Back to scheduled notices</a></p>
+    [% END %]
 </div>
 [% END %]
 

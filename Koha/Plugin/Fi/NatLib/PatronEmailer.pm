@@ -31,8 +31,7 @@ use utf8;
 use open qw(:utf8);
 
 ## Here we set our plugin version
-our $VERSION = "{VERSION}"; #PLACEHOLDER
-our $DATE_UPDATED = "2025-05-28"; #PLACEHOLDER
+our $VERSION = "{VERSION}";
 
 ## Here is our metadata, some keys are required, some are optional
 our $metadata = {
@@ -40,7 +39,7 @@ our $metadata = {
     author          => 'Kyle M Hall',
     description     => 'This plugin takes a Koha patrons file and sends an email to the patrons found in the file',
     date_authored   => '2015-06-18',
-    date_updated    => $DATE_UPDATED,
+    date_updated    => '1900-01-01',
     minimum_version => '21.1100000',
     maximum_version => undef,
     version         => $VERSION,
@@ -173,6 +172,48 @@ sub tool_step1 {
 
     my $template = $self->get_template( { file => 'tool-step1.tt' } );
     $template->param( koha_version => C4::Context->preference('Version') );
+
+    # Prefill the form when an existing schedule is being edited
+    my $edit_key = $cgi->param('edit_key') || '';
+    my %edit;
+    if ($edit_key) {
+        my $scheduled = $self->_safe_decode_json( $self->retrieve_data('scheduled_notices'), {} );
+        if ( exists $scheduled->{$edit_key} ) {
+            my $entry     = $scheduled->{$edit_key};
+            my $notice_id = $entry->{notice_id} // '';
+            my $selection = ref( $entry->{calendar_libraries} ) eq 'ARRAY' ? $entry->{calendar_libraries} : [];
+            %edit = (
+                edit_key                  => $edit_key,
+                edit_report_id            => $entry->{report_id},
+                edit_use_built_in         => ( $entry->{use_built_in} || $notice_id eq 'BUILT_IN' ) ? 1 : 0,
+                edit_notice_id            => ( $notice_id =~ /^\d+$/ ? $notice_id : undef ),
+                edit_add_unsubscribe_link => $entry->{add_unsubscribe_link} ? 1 : 0,
+                edit_use_calendar         => $entry->{use_calendar} ? 1 : 0,
+                calendar_selection        => $selection,
+            );
+            $template->param(%edit);
+        } else {
+            $edit_key = '';    # stale edit link, present a fresh form
+        }
+    }
+
+    # Calendar checkboxes are built server side so that previously selected
+    # calendars stay selected when editing a schedule
+    my %selected = map { $_ => 1 } @{ $edit{calendar_selection} // [] };
+    my @calendar_options = (
+        { value => '__PATRON__', label => "Patron's home library", selected => $selected{'__PATRON__'} ? 1 : 0 },
+        { value => '__NOTICE__', label => "Notice's library",      selected => $selected{'__NOTICE__'} ? 1 : 0 },
+    );
+    my $libraries = Koha::Libraries->search( undef, { order_by => 'branchname' } );
+    while ( my $library = $libraries->next ) {
+        push @calendar_options,
+            {
+            value    => $library->branchcode,
+            label    => $library->branchname,
+            selected => $selected{ $library->branchcode } ? 1 : 0,
+            };
+    }
+    $template->param( calendar_options => \@calendar_options );
 
     my $translated_languages = C4::Languages::getTranslatedLanguages(
         'opac',
@@ -355,6 +396,8 @@ sub tool_step2 {
         }
     } @to_send;
 
+    my $edit_key = $cgi->param('edit_key') || '';
+
     $template->param(
         not_found => \@not_found,
         sent      => \@to_send,
@@ -365,6 +408,7 @@ sub tool_step2 {
         schedule_notice => $schedule_notice,
         use_calendar    => $use_calendar,
         calendar_blocked => $calendar_blocked,
+        edit_key         => $edit_key,
         today            => $today->strftime("%A, %d %B %Y"),
     );
 
@@ -538,6 +582,17 @@ sub _safe_decode_json {
         return $fallback;
     }
     return $data;
+}
+
+sub _remove_schedule {
+    my ( $self, $key ) = @_;
+
+    return 0 unless $key;
+    my $scheduled = $self->_safe_decode_json( $self->retrieve_data('scheduled_notices'), {} );
+    return 0 unless exists $scheduled->{$key};
+    delete $scheduled->{$key};
+    $self->store_data( { scheduled_notices => encode_json($scheduled) } );
+    return 1;
 }
 
 sub _calendar_names {
@@ -730,10 +785,25 @@ sub tool_step3 {
     my $opts_param = $cgi->param("opts");
     my $opts       = $self->_safe_decode_json( $opts_param, {} );
     my $schedule_notice = $cgi->param("schedule_notice") ? 1 : 0;
+    my $edit_key = $cgi->param('edit_key') || '';
+
     if ( $schedule_notice && $opts->{report_id} && ( $opts->{notice_id} || $opts->{use_built_in} ) ) {
         $opts->{use_calendar} = $cgi->param('use_calendar') ? 1 : 0;
+
+        # Editing an existing schedule: replace the old one (its key may
+        # have changed when report or notice was changed)
+        $self->_remove_schedule($edit_key) if $edit_key;
+
         $self->schedule_notice($opts);
         $template->param( scheduled => 1 );
+    }
+    elsif ($edit_key) {
+
+        # The form came from an edit link, but scheduling was unchecked:
+        # remove the schedule that was being edited
+        if ( $self->_remove_schedule($edit_key) ) {
+            $template->param( schedule_removed => 1 );
+        }
     }
 
     print $cgi->header("text/html;charset=UTF-8");

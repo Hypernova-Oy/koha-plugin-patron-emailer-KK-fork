@@ -36,6 +36,9 @@ use lib '/kohadevbox/koha';
 use lib '/home/koha/Koha';
 
 use C4::Auth;
+use C4::Context;
+use C4::Languages;
+use Koha::Libraries;
 use Koha::Database;
 use Koha::Plugin::Fi::NatLib::PatronEmailer;
 
@@ -63,6 +66,23 @@ use Koha::Plugin::Fi::NatLib::PatronEmailer;
     package PE::Test::DB;
     sub new    { return bless {}, $_[0] }
     sub schema { my ($self) = @_; return PE::Test::Schema->new }
+}
+
+{
+    package PE::Test::Library;
+    sub new        { my ($class, %args) = @_; return bless \%args, $class }
+    sub branchcode { $_[0]->{branchcode} }
+    sub branchname { $_[0]->{branchname} }
+}
+
+{
+    package PE::Test::Libraries;
+    our @LIBS = (
+        { branchcode => 'CPL', branchname => 'Centerville' },
+        { branchcode => 'MPL', branchname => 'Midway' },
+    );
+    sub new  { my ($class) = @_; return bless { i => 0 }, $class }
+    sub next { my ($self) = @_; return undef if $self->{i} > $#LIBS; return PE::Test::Library->new( %{ $LIBS[ $self->{i}++ ] } ) }
 }
 
 my %stored = ( __INSTALLED__ => 1, __INSTALLED_VERSION__ => '{VERSION}' );
@@ -229,6 +249,130 @@ my @emails = (
     is_deeply( $plugin->_safe_decode_json( '{"a":1}', {} ), { a => 1 }, 'valid json decoded' );
 }
 
-done_testing();
 
+# 8. tool_step1 prefills the form when editing an existing schedule
+{
+    my $languages_mock = Test::MockModule->new('C4::Languages');
+    $languages_mock->mock( getTranslatedLanguages => sub {
+        return [ { sublanguages_loop => [ { rfc4646_subtag => 'en' } ] } ];
+    } );
+    my $context_mock = Test::MockModule->new('C4::Context');
+    $context_mock->mock( preference => sub { return '26.1200000' } );
+    my $notices_mock = Test::MockModule->new('Koha::Notice::Templates');
+    $notices_mock->mock( search => sub { return [] } );
+    my $libraries_mock = Test::MockModule->new('Koha::Libraries');
+    $libraries_mock->mock( search => sub { return PE::Test::Libraries->new } );
+
+    sub run_step1 {
+        my (%params) = @_;
+        %PE::Test::Template::PARAMS = ();
+        my $cgi = CGI->new( \%params );
+        $plugin->{cgi} = $cgi;
+        open my $old_out, '>&', \*STDOUT or die "save stdout: $!";
+        close STDOUT;
+        open STDOUT, '>', \my $stdout_buffer or die "redirect stdout: $!";
+        eval { $plugin->tool_step1(); };
+        my $error = $@;
+        close STDOUT;
+        open STDOUT, '>&', $old_out or die "restore stdout: $!";
+        close $old_out;
+        die $error if $error;
+        return { %PE::Test::Template::PARAMS };
+    }
+
+    $stored{scheduled_notices} = encode_json(
+        {   'report_id_5_notice_id_7' =>
+                {   report_id            => 5,
+                    notice_id            => 7,
+                    use_built_in         => 0,
+                    add_unsubscribe_link => 1,
+                    use_calendar         => 1,
+                    calendar_libraries   => [ '__PATRON__', 'CPL' ],
+                    scheduled_on         => 'x',
+                }
+        }
+    );
+    my $params = run_step1( edit_key => 'report_id_5_notice_id_7' );
+    is( $params->{edit_key}, 'report_id_5_notice_id_7', 'edit_key passed to the form' );
+    is( $params->{edit_report_id}, 5, 'report_id is prefilled' );
+    is( $params->{edit_notice_id}, 7, 'notice_id is prefilled' );
+    is( $params->{edit_use_built_in}, 0, 'built-in flag not set for a notice schedule' );
+    is( $params->{edit_add_unsubscribe_link}, 1, 'unsubscribe flag is prefilled' );
+    is( $params->{edit_use_calendar}, 1, 'calendar flag is prefilled' );
+    my %sel = map { $_->{value} => $_->{selected} } @{ $params->{calendar_options} };
+    is( $sel{'__PATRON__'}, 1, '__PATRON__ stays selected' );
+    is( $sel{'CPL'}, 1, 'CPL stays selected' );
+    is( $sel{'MPL'}, 0, 'other libraries are not selected' );
+
+    # Fresh form without edit_key
+    $params = run_step1();
+    ok( !exists $params->{edit_key}, 'no edit params on a fresh form' );
+    %sel = map { $_->{value} => $_->{selected} } @{ $params->{calendar_options} };
+    is( $sel{'CPL'}, 0, 'nothing preselected on a fresh form' );
+
+    # Stale edit link falls back to a fresh form
+    $params = run_step1( edit_key => 'report_id_99_notice_id_1' );
+    ok( !exists $params->{edit_key}, 'stale edit links are ignored' );
+
+    # Built-in schedule prefill
+    $stored{scheduled_notices} = encode_json(
+        { 'report_id_2_notice_id_BUILT_IN' =>
+                { report_id => 2, notice_id => 'BUILT_IN', use_built_in => 1, add_unsubscribe_link => 0,
+                  use_calendar => 0, calendar_libraries => [] }
+        }
+    );
+    $params = run_step1( edit_key => 'report_id_2_notice_id_BUILT_IN' );
+    is( $params->{edit_use_built_in}, 1, 'built-in schedules prefill the built-in checkbox' );
+    ok( !defined $params->{edit_notice_id}, 'no notice_id for built-in schedules' );
+}
+
+# 9. tool_step3 replaces the edited schedule
+{
+    $stored{scheduled_notices} = encode_json(
+        { 'report_id_5_notice_id_7' =>
+                { report_id => 5, notice_id => 7, use_built_in => 0, add_unsubscribe_link => 0,
+                  use_calendar => 0, calendar_libraries => [] }
+        }
+    );
+    my $opts = encode_json(
+        { report_id => 9, notice_id => 'BUILT_IN', use_built_in => 1, use_calendar => 0, calendar_libraries => [] }
+    );
+    my @created = run_step3( schedule_notice => '1', opts => $opts, edit_key => 'report_id_5_notice_id_7' );
+    is( scalar @created, 0, 'edit flow queues nothing without emails' );
+    my $scheduled = decode_json( $stored{scheduled_notices} );
+    ok( !exists $scheduled->{'report_id_5_notice_id_7'}, 'old schedule removed' );
+    ok( exists $scheduled->{'report_id_9_notice_id_BUILT_IN'}, 'new schedule stored' );
+    is( $PE::Test::Template::PARAMS{scheduled}, 1, 'scheduled flag set' );
+}
+
+# 10. Editing with scheduling unchecked removes the old schedule
+{
+    $stored{scheduled_notices} = encode_json(
+        { 'report_id_5_notice_id_7' =>
+                { report_id => 5, notice_id => 7, use_built_in => 0, add_unsubscribe_link => 0,
+                  use_calendar => 0, calendar_libraries => [] }
+        }
+    );
+    my @created = run_step3( schedule_notice => '', opts => '{}', edit_key => 'report_id_5_notice_id_7' );
+    is( scalar @created, 0, 'nothing queued' );
+    my $scheduled = decode_json( $stored{scheduled_notices} );
+    ok( !exists $scheduled->{'report_id_5_notice_id_7'}, 'schedule removed when scheduling was unchecked' );
+    is( $PE::Test::Template::PARAMS{schedule_removed}, 1, 'schedule_removed flag set' );
+}
+
+# 11. Stale edit_key does not remove other schedules
+{
+    my @created = run_step3(
+        schedule_notice => '1',
+        opts            => encode_json(
+            { report_id => 9, notice_id => 'BUILT_IN', use_built_in => 1, use_calendar => 0, calendar_libraries => [] }
+        ),
+        edit_key => 'report_id_42_notice_id_1',
+    );
+    my $scheduled = decode_json( $stored{scheduled_notices} );
+    is( scalar keys %$scheduled, 1, 'stale edit_key leaves existing schedules alone' );
+    is( $PE::Test::Template::PARAMS{scheduled}, 1, 'new schedule still stored' );
+}
+
+done_testing();
 1;

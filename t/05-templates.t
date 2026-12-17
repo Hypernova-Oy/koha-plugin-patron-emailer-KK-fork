@@ -138,6 +138,56 @@ my %base_email = (
     like( $out, qr/<script nonce="[^"]*">\s*\$\(document\)/, 'step-1 inline script carries a CSP nonce' );
 }
 
-done_testing();
+
 
 1;
+
+# 6. configure page offers an Edit link for every scheduled notice
+{
+    my $template = C4::Templates::gettemplate( "$plugin_dir/configure.tt", 'intranet', CGI->new );
+    $template->param(
+        CLASS => 'Koha::Plugin::Fi::NatLib::PatronEmailer', METHOD => 'configure',
+        koha_version => '26.12.00.002', body => 'B', subject => 'S', is_html => 0,
+        delimiter => ',', salt => 'salt',
+        scheduled_notices => {
+            'report_id_5_notice_id_7' => {
+                id => 'report_id_5_notice_id_7', report_name => 'Rep', letter_code => 'CODE',
+                use_calendar => 1, calendar_libraries_names => 'Centerville', scheduled_on => '2026-12-17',
+            },
+        },
+    );
+    my $out = $template->output;
+    like( $out, qr/method=tool&edit_key=report_id_5_notice_id_7/, 'Edit link points at the tool with the schedule key' );
+    like( $out, qr/class=Koha%3A%3APlugin%3A%3AFi%3A%3ANatLib%3A%3APatronEmailer/, 'Edit link encodes the plugin class' );
+}
+
+# 7. tool-step1 renders prefilled controls when editing
+{
+    my $template = C4::Templates::gettemplate( "$plugin_dir/tool-step1.tt", 'intranet', CGI->new );
+    $template->param(
+        CLASS => 'X', METHOD => 'tool', koha_version => '26.12.00.002',
+        letters => [ { id => 7, name => 'Letter X', branchcode => '', module => 'members',
+                       message_transport_type => 'email', code => 'X' } ],
+        subject => 'S',
+        edit_key => 'report_id_5_notice_id_7', edit_report_id => 5, edit_notice_id => 7,
+        edit_use_built_in => 0, edit_add_unsubscribe_link => 1, edit_use_calendar => 1,
+        calendar_options => [
+            { value => '__PATRON__', label => "Patron's home library", selected => 1 },
+            { value => 'CPL', label => 'Centerville', selected => 1 },
+            { value => 'MPL', label => 'Midway', selected => 0 },
+        ],
+    );
+    my $out = $template->output;
+    like( $out, qr/You are editing an existing schedule/, 'editing notice is shown' );
+    like( $out, qr/name="edit_key" value="report_id_5_notice_id_7"/, 'edit_key is carried in the form' );
+    like( $out, qr/name="report_id" value="5"/, 'report id is prefilled' );
+    like( $out, qr/value="7" selected="selected"/, 'the scheduled notice is preselected' );
+    unlike( $out, qr/id="use_built_in"[^>]*checked/, 'built-in checkbox unchecked for notice schedules' );
+    like( $out, qr/id="add_unsubscribe_link"[^>]*checked="checked"/, 'unsubscribe checkbox is prefilled' );
+    like( $out, qr/id="schedule_notice"[^>]*checked="checked"/, 'scheduling checkbox is prefilled' );
+    like( $out, qr/id="use_calendar"[^>]*checked="checked"/, 'calendar checkbox is prefilled' );
+    like( $out, qr/value="CPL" selected="selected"/, 'selected calendar stays selected' );
+    unlike( $out, qr/value="MPL" selected="selected"/, 'other calendars are not selected' );
+}
+
+done_testing();
