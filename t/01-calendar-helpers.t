@@ -34,7 +34,6 @@ use lib '/home/koha/Koha';
 
 use Koha::Plugin::Fi::NatLib::PatronEmailer;
 use Koha::Caches;
-use Koha::Library::Calendar;
 use Koha::Libraries;
 
 {
@@ -85,6 +84,16 @@ $plugin_mock->mock( store_data    => sub { my ($self, $data) = @_; @stored{keys 
 
 my $plugin = Koha::Plugin::Fi::NatLib::PatronEmailer->new( { enable_plugins => 1 } );
 my $today  = DateTime->now;
+
+# The calendar class depends on the Koha version (26.12+: Koha::Library::Calendar,
+# <= 25.11: Koha::Calendar) - mock whichever one this environment provides
+my $calendar_class = $plugin->_calendar_class;
+like( $calendar_class, qr/^Koha::(Library::)?Calendar$/, 'calendar class detected for this Koha version' );
+my $calendar_mock = Test::MockModule->new($calendar_class);
+$calendar_mock->mock( new => sub {
+    my ($class, %args) = @_;
+    return PE::Test::Calendar->new( branchcode => $args{branchcode} );
+} );
 
 # --- _resolve_calendar_branchcodes ---
 {

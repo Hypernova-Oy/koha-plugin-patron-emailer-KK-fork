@@ -39,7 +39,6 @@ use lib '/home/koha/Koha';
 use C4::Context;
 use Koha::Plugin::Fi::NatLib::PatronEmailer;
 use Koha::Database;
-use Koha::Library::Calendar;
 use Koha::Caches;
 use Koha::Notice::Templates;
 use Koha::Reports;
@@ -181,7 +180,6 @@ my $context_mock   = Test::MockModule->new('C4::Context');
 my $database_mock  = Test::MockModule->new('Koha::Database');
 my $reports_mock   = Test::MockModule->new('Koha::Reports');
 my $notices_mock   = Test::MockModule->new('Koha::Notice::Templates');
-my $calendar_mock  = Test::MockModule->new('Koha::Library::Calendar');
 my $caches_mock    = Test::MockModule->new('Koha::Caches');
 
 $context_mock->mock( preference => sub { return '26.1200000' } );
@@ -203,13 +201,16 @@ $notices_mock->mock( find => sub {
         is_html => 0, branchcode => $branchcode, module => 'members', lang => 'default',
     );
 } );
+$caches_mock->mock( get_instance => sub { return PE::Test::Cache->new } );
+
+my $plugin = Koha::Plugin::Fi::NatLib::PatronEmailer->new( { enable_plugins => 1 } );
+
+# Mock whichever calendar class this Koha version provides
+my $calendar_mock = Test::MockModule->new( $plugin->_calendar_class );
 $calendar_mock->mock( new => sub {
     my ($class, %args) = @_;
     return PE::Test::Calendar->new( branchcode => $args{branchcode} );
 } );
-$caches_mock->mock( get_instance => sub { return PE::Test::Cache->new } );
-
-my $plugin = Koha::Plugin::Fi::NatLib::PatronEmailer->new( { enable_plugins => 1 } );
 
 $plugin->cronjob_nightly();
 

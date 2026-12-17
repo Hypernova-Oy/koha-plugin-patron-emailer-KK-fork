@@ -12,7 +12,6 @@ use C4::Reports::Guided qw( execute_query );
 use Koha::Caches;
 use Koha::Database;
 use Koha::Libraries;
-use Koha::Library::Calendar;
 use Koha::Notice::Templates;
 use Koha::Patrons;
 use Koha::Reports;
@@ -41,7 +40,7 @@ our $metadata = {
     description     => 'This plugin takes a Koha patrons file and sends an email to the patrons found in the file',
     date_authored   => '2015-06-18',
     date_updated    => $DATE_UPDATED,
-    minimum_version => '21.1100000',
+    minimum_version => '25.1100000',
     maximum_version => undef,
     version         => $VERSION,
 };
@@ -562,6 +561,20 @@ sub _resolve_calendar_branchcodes {
     return @branchcodes;
 }
 
+sub _calendar_class {
+    my ($self) = @_;
+
+    # Koha 26.12+ ships the rewritten calendar as Koha::Library::Calendar,
+    # older releases (<= 25.11) as Koha::Calendar. Both accept
+    # new( branchcode => ... ) and answer is_holiday($dt).
+    $self->{calendar_class} //= (
+        eval { require Koha::Library::Calendar; 1 } ? 'Koha::Library::Calendar'
+        : eval { require Koha::Calendar; 1 }        ? 'Koha::Calendar'
+        : die 'Neither Koha::Library::Calendar (Koha 26.12+) nor Koha::Calendar (Koha <= 25.11) could be loaded'
+    );
+    return $self->{calendar_class};
+}
+
 sub _all_calendars_closed {
     my ( $self, $branchcodes, $calendars, $today ) = @_;
 
@@ -575,7 +588,8 @@ sub _all_calendars_closed {
             # Deleting a closure does not flush the _holidays cache, so make
             # sure we are not acting on stale data before instantiating
             Koha::Caches->get_instance()->clear_from_cache( $branchcode . '_holidays' );
-            $calendar = $calendars->{$branchcode} = Koha::Library::Calendar->new( branchcode => $branchcode );
+            my $calendar_class = $self->_calendar_class;
+            $calendar = $calendars->{$branchcode} = $calendar_class->new( branchcode => $branchcode );
         }
         return 0 unless $calendar->is_holiday($today);
     }
