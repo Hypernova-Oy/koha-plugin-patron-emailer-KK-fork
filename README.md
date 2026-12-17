@@ -57,6 +57,15 @@ t/05-templates.t renders the templates through C4::Templates and therefore
 requires a real KOHA_CONF; it skips itself automatically when none is
 available.
 
+## Releasing
+1. Commit your work to `main`.
+2. Run `./hypernova-release.sh` - it computes the next version from the
+   latest v* tag, renames the CHANGELOG [Unreleased] section and tags the
+   release. `--push` pushes everything, `--build` also builds the .kpz
+   locally for a preview, `--minor`/`--major` change the bump level.
+3. Pushing the tag makes GitHub Actions build and publish the release
+   automatically.
+
 ## Deployment
 Koha loads the plugin from the unpacked copy under the plugins directory
 (`custom-plugins/Koha/Plugin/...`), not from this git repository. After making
