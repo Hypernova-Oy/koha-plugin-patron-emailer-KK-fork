@@ -47,7 +47,25 @@
         [% END %]
     </div>
 [% END %]
-[% IF sent && sent.size %]
+[% IF ( remove_schedule ) %]
+<div class="main container-fluid" id="doc3">
+    <div class="dialog message">
+        <p>The scheduled run will be removed. No emails will be sent today.</p>
+        <form method="post" enctype="multipart/form-data">
+            [% IF koha_version >= '24.05'; INCLUDE 'csrf-token.inc'; END %]
+            <input type="hidden" name="op" value="cud-pep_save"/>
+            <input type="hidden" name="class" value="[% CLASS | html %]"/>
+            <input type="hidden" name="method" value="[% METHOD | html %]"/>
+            <input type="hidden" name="step3" value="step3"/>
+            <input type="hidden" name="remove_schedule" value="1"/>
+            <input type="hidden" name="edit_key" value="[% edit_key | html %]"/>
+            <input type="submit" value="Remove schedule" />
+        </form>
+        <p><a href="/cgi-bin/koha/plugins/run.pl?class=Koha%3A%3APlugin%3A%3AFi%3A%3ANatLib%3A%3APatronEmailer&method=configure#delete_scheduled">Cancel and go back to scheduled notices</a></p>
+    </div>
+</div>
+[% END %]
+[% IF ( sent && sent.size ) %]
 <div class="main container-fluid" id="doc3">
     Here is a preview of your emails:
 </div>

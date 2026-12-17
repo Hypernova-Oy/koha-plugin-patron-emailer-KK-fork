@@ -31,7 +31,8 @@ use utf8;
 use open qw(:utf8);
 
 ## Here we set our plugin version
-our $VERSION = "{VERSION}";
+our $VERSION = "{VERSION}"; #PLACEHOLDER
+our $DATE_UPDATED = "2025-05-28"; #PLACEHOLDER
 
 ## Here is our metadata, some keys are required, some are optional
 our $metadata = {
@@ -39,7 +40,7 @@ our $metadata = {
     author          => 'Kyle M Hall',
     description     => 'This plugin takes a Koha patrons file and sends an email to the patrons found in the file',
     date_authored   => '2015-06-18',
-    date_updated    => '1900-01-01',
+    date_updated    => $DATE_UPDATED,
     minimum_version => '21.1100000',
     maximum_version => undef,
     version         => $VERSION,
@@ -240,6 +241,21 @@ sub tool_step2 {
     my $template = $self->get_template( { file => 'tool-step2.tt' } );
     $template->param( koha_version => C4::Context->preference('Version') );
 
+    my $edit_key        = $cgi->param('edit_key') || '';
+    my $schedule_notice = $cgi->param("schedule_notice") ? 1 : 0;
+
+    # Editing a schedule with scheduling unchecked: confirm the removal.
+    # Nothing is queued and the report is not run.
+    if ( $edit_key && !$schedule_notice ) {
+        $template->param(
+            edit_key        => $edit_key,
+            remove_schedule => 1,
+        );
+        print $cgi->header("text/html;charset=UTF-8");
+        print $template->output();
+        return;
+    }
+
     my ( $body_template, $subject, $letter_code, $is_html );
     my $notice;
     if( $cgi->param('use_built_in') ){
@@ -263,7 +279,6 @@ sub tool_step2 {
 
     my $notice_id          = $notice ? $notice->id : undef;
     my $report_id          = $cgi->param("report_id");
-    my $schedule_notice    = $cgi->param("schedule_notice") ? 1 : 0;
     my $use_built_in       = $cgi->param('use_built_in')    ? 1 : 0;
     my $use_calendar       = $cgi->param('use_calendar')    ? 1 : 0;
     my @calendar_libraries = $cgi->multi_param('calendar_libraries');
@@ -301,6 +316,7 @@ sub tool_step2 {
             opts                  => $opts,
             schedule_notice       => $schedule_notice,
             use_calendar          => $use_calendar,
+            edit_key              => $edit_key,
         );
 
         print $cgi->header("text/html;charset=UTF-8");
@@ -396,7 +412,6 @@ sub tool_step2 {
         }
     } @to_send;
 
-    my $edit_key = $cgi->param('edit_key') || '';
 
     $template->param(
         not_found => \@not_found,
@@ -756,6 +771,20 @@ sub tool_step3 {
         $emails = [];
     }
 
+    my $edit_key = $cgi->param('edit_key') || '';
+    my $remove_schedule = $cgi->param('remove_schedule') ? 1 : 0;
+
+    # Removal-only flow (an edit with scheduling unchecked): nothing is
+    # queued and no emails_json payload is present
+    if ( $remove_schedule && $edit_key ) {
+        if ( $self->_remove_schedule($edit_key) ) {
+            $template->param( schedule_removed => 1 );
+        }
+        print $cgi->header("text/html;charset=UTF-8");
+        print $template->output();
+        return;
+    }
+
     foreach my $email ( grep { ref($_) eq 'HASH' } @$emails ) {
         my $key          = "unsub-$email->{borrowernumber}-$email->{module},$email->{code}";
         my $key_all      = "unsub-$email->{borrowernumber}-__ALL__";
@@ -785,7 +814,6 @@ sub tool_step3 {
     my $opts_param = $cgi->param("opts");
     my $opts       = $self->_safe_decode_json( $opts_param, {} );
     my $schedule_notice = $cgi->param("schedule_notice") ? 1 : 0;
-    my $edit_key = $cgi->param('edit_key') || '';
 
     if ( $schedule_notice && $opts->{report_id} && ( $opts->{notice_id} || $opts->{use_built_in} ) ) {
         $opts->{use_calendar} = $cgi->param('use_calendar') ? 1 : 0;
@@ -797,7 +825,7 @@ sub tool_step3 {
         $self->schedule_notice($opts);
         $template->param( scheduled => 1 );
     }
-    elsif ($edit_key) {
+    elsif ( $edit_key && !$schedule_notice ) {
 
         # The form came from an edit link, but scheduling was unchecked:
         # remove the schedule that was being edited

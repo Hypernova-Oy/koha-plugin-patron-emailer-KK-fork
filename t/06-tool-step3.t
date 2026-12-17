@@ -362,6 +362,12 @@ my @emails = (
 
 # 11. Stale edit_key does not remove other schedules
 {
+    $stored{scheduled_notices} = encode_json(
+        { 'report_id_3_notice_id_8' =>
+                { report_id => 3, notice_id => 8, use_built_in => 0, add_unsubscribe_link => 0,
+                  use_calendar => 0, calendar_libraries => [] }
+        }
+    );
     my @created = run_step3(
         schedule_notice => '1',
         opts            => encode_json(
@@ -370,8 +376,60 @@ my @emails = (
         edit_key => 'report_id_42_notice_id_1',
     );
     my $scheduled = decode_json( $stored{scheduled_notices} );
-    is( scalar keys %$scheduled, 1, 'stale edit_key leaves existing schedules alone' );
+    ok( exists $scheduled->{'report_id_3_notice_id_8'}, 'the unrelated schedule survives' );
+    is( scalar keys %$scheduled, 2, 'stale edit_key leaves existing schedules alone' );
     is( $PE::Test::Template::PARAMS{scheduled}, 1, 'new schedule still stored' );
+}
+
+# 12. tool_step2 removal confirmation (edit with scheduling unchecked)
+{
+    %PE::Test::Template::PARAMS = ();
+    my $cgi = CGI->new( { use_built_in => '1', edit_key => 'report_id_5_notice_id_7', schedule_notice => '' } );
+    $plugin->{cgi} = $cgi;
+    open my $old_out, '>&', \*STDOUT or die "save stdout: $!";
+    close STDOUT;
+    open STDOUT, '>', \my $stdout_buffer or die "redirect stdout: $!";
+    eval { $plugin->tool_step2(); };
+    my $error = $@;
+    close STDOUT;
+    open STDOUT, '>&', $old_out or die "restore stdout: $!";
+    close $old_out;
+    die $error if $error;
+    is( $PE::Test::Template::PARAMS{remove_schedule}, 1, 'removal confirmation requested' );
+    is( $PE::Test::Template::PARAMS{edit_key}, 'report_id_5_notice_id_7', 'edit_key carried to the confirmation page' );
+    ok( !exists $PE::Test::Template::PARAMS{sent}, 'no emails are queued from the removal page' );
+}
+
+# 13. tool_step3 removal-only flow
+{
+    local $SIG{__WARN__} = sub { };
+    $stored{scheduled_notices} = encode_json(
+        { 'report_id_5_notice_id_7' =>
+                { report_id => 5, notice_id => 7, use_built_in => 0, add_unsubscribe_link => 0,
+                  use_calendar => 0, calendar_libraries => [] }
+        }
+    );
+    my @created = run_step3( remove_schedule => '1', edit_key => 'report_id_5_notice_id_7' );
+    is( scalar @created, 0, 'removal flow queues nothing' );
+    my $scheduled = decode_json( $stored{scheduled_notices} );
+    ok( !exists $scheduled->{'report_id_5_notice_id_7'}, 'schedule removed' );
+    is( $PE::Test::Template::PARAMS{schedule_removed}, 1, 'schedule_removed flag set' );
+    ok( !exists $PE::Test::Template::PARAMS{sent}, 'no email-sent banner on the removal page' );
+}
+
+# 14. Scheduling requested but invalid opts: the edited schedule is not removed
+{
+    local $SIG{__WARN__} = sub { };
+    $stored{scheduled_notices} = encode_json(
+        { 'report_id_5_notice_id_7' =>
+                { report_id => 5, notice_id => 7, use_built_in => 0, add_unsubscribe_link => 0,
+                  use_calendar => 0, calendar_libraries => [] }
+        }
+    );
+    my @created = run_step3( schedule_notice => '1', opts => 'not-json', edit_key => 'report_id_5_notice_id_7' );
+    my $scheduled = decode_json( $stored{scheduled_notices} );
+    ok( exists $scheduled->{'report_id_5_notice_id_7'}, 'schedule kept when the new schedule is invalid' );
+    ok( !exists $PE::Test::Template::PARAMS{schedule_removed}, 'no removal flag' );
 }
 
 done_testing();
